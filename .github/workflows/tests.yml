@@ -1,0 +1,27 @@
+# Runs the tests on GitHub's computers after every change, so that everybody can see whether they pass.
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# The tests only read the code, so they get no right to change anything.
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false # if one version of Node fails, still show the results of the others
+      matrix:
+        # The oldest version we support, and the newer ones with long-term support.
+        node: ['22.15', '24', '26']
+    name: Node ${{ matrix.node }}
+    steps:
+      - uses: actions/checkout@v7 # downloads this repo
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ matrix.node }}
+      - run: npm test

@@ -1,0 +1,18 @@
+{
+  "contract": 3,
+  "id": "split-expenses",
+  "name": "Split Expenses",
+  "description": "Splits shared expenses in a group chat, and says who owes whom.",
+  "version": "0.1.0",
+  "access": ["owner", "group"],
+  "setup": [],
+  "websites": [],
+  "stores": [
+    "For each group: its currency, and the name and Telegram number of the owner and of everybody who pressed \"I'm in\".",
+    "Every expense: the amount, the reason, who paid, who shares it, who entered it and when.",
+    "Every payment that somebody recorded: who paid whom, how much, who recorded it and when.",
+    "What somebody is entering at the moment, for up to two days."
+  ],
+  "schedules": {},
+  "reads_all_messages": false
+}
