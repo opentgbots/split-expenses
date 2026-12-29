@@ -2,12 +2,13 @@
 
 import { api } from 'sdk';
 import { leaveList, recordPayment, showDebts } from '../lib/debts-view.js';
-import { closeMenu, namesOf, openMenu, pressMenu } from '../lib/menu.js';
+import { pressDelete, showEntry } from '../lib/entry-view.js';
+import { closeMenu, openMenu, pressMenu } from '../lib/menu.js';
 import { CURRENCIES } from '../lib/money.js';
-import { readyGroup, updateStart } from '../lib/start.js';
-import { join, present, readEntry, readInfo, readLine, readPeople, saveInfo } from '../lib/store.js';
-import { NOTES, shares } from '../lib/texts.js';
-import { show } from '../lib/unseen.js';
+import { readyGroup, showPrivacy, updateStart } from '../lib/start.js';
+import { join, readInfo, saveInfo } from '../lib/store.js';
+import { NOTES } from '../lib/texts.js';
+import { show, takeAway } from '../lib/unseen.js';
 
 /** The owner chooses the currency. It stays for good, because amounts that were already entered can't change it. */
 async function chooseCurrency({ press, group, note }, code) {
@@ -29,19 +30,6 @@ async function joinList({ press, group, note }, then) {
   return undefined;
 }
 
-/**
- * "Change" below a line. For now, it only shows how the cents were divided. Such a button doesn't always tell which group it belongs to, so we
- * wrote that down when the line arrived.
- */
-async function showShares({ press, group, note }, mark) {
-  const line = await readLine(mark);
-  const entry = line?.entry && (!group || group.id === line.group) ? await readEntry(line.group, line.entry) : null;
-  if (!entry) return note(NOTES.notCounted, true);
-  const [info, people] = await Promise.all([readInfo(line.group), readPeople(line.group)]);
-  if (!present(people).some(({ id }) => id === press.from.id)) return note(NOTES.joinFirst, true);
-  return note(shares(entry, info.currency, namesOf(people)), true);
-}
-
 /** What each button does. The word before the first ":" in its data names the function, and the other words follow as texts. */
 const ACTIONS = {
   currency: chooseCurrency,
@@ -54,8 +42,14 @@ const ACTIONS = {
   payer: (tools, id) => pressMenu(tools, 'payer', id && Number(id)),
   pay: (tools, from, to, amount) => recordPayment(tools, Number(from), Number(to), Number(amount)),
   close: ({ press, group }) => closeMenu(group, press.from.id, press.message?.ephemeral_message_id),
-  change: showShares,
+  privacy: showPrivacy,
+  change: showEntry,
+  delete: pressDelete,
+  away: ({ press }) => takeAway(press), // closes what "Change" has opened
 };
+
+/** These can do without the group. Below a line that somebody posted from behind the bot's name, Telegram doesn't always tell us which it is. */
+const WITHOUT_GROUP = ['change', 'delete', 'away'];
 
 /**
  * @param {object} press what Telegram sent: https://core.telegram.org/bots/api#callbackquery
@@ -74,8 +68,8 @@ export default async function (press, { group }) {
   };
 
   const [name, ...words] = (press.data ?? '').split(':');
-  // Only "Change" can do without the group. Object.hasOwn, because a plain look-up would also find words such as "toString".
-  if (!group && name !== 'change') await note(NOTES.noGroup, true);
+  // Object.hasOwn, because a plain look-up would also find words such as "toString".
+  if (!group && !WITHOUT_GROUP.includes(name)) await note(NOTES.noGroup, true);
   else if (Object.hasOwn(ACTIONS, name)) await ACTIONS[name]({ press, group, note }, ...words);
   await note();
 }

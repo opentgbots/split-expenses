@@ -5,7 +5,7 @@ import { beforeEach, test } from 'node:test';
 import {
   ANN, BEN, CARLA, DAN, GROUP, addBot, command, expense, menuOf, newest, post, pressData, ready, startMessage, tap, type, words, write,
 } from './group.mjs';
-import { BotApiError, calls, chat, failing, reset, stored, unseen } from './fake-sdk.mjs';
+import { BotApiError, calls, chat, failing, movedFrom, reset, stored, unseen } from './fake-sdk.mjs';
 
 const EVERYBODY = [ANN, BEN, CARLA, DAN];
 /** The other files of the bot import 'sdk', so they can be loaded only now, after group.mjs has set up the stand-in. */
@@ -169,7 +169,7 @@ test('only the newest menu works, and older ones go away', async () => {
   const old = [...unseen.keys()].at(-1);
   await command(ANN);
   assert.equal(unseen.size, 1);
-  unseen.set(old, { person: 1, text: 'still there on another device' });
+  unseen.set(old, { person: 1, place: GROUP.chat_id, text: 'still there on another device' });
   assert.equal(await pressData(ANN, old, true, 'who:1'), NOTES.oldMenu);
   assert.equal(unseen.size, 1);
   assert.equal(words(menuOf(ANN))[0], '✓ Ann');
@@ -223,14 +223,124 @@ test('expenses of several people at the same moment are all counted, to the cent
   assert.deepEqual(await sums(), { 1: 0, 2: 0, 3: 0, 4: 0 }, 'everybody had the extra cent once');
 });
 
-test('"Change" shows the division for now, also when Telegram doesn\'t name the group', async () => {
+// --- Deleting ------------------------------------------------------------------------------------------------------------------------
+
+test('"Change" shows the shares to one person, and deleting tells everybody', async () => {
   await ready([ANN, BEN, CARLA]);
   await expense(ANN, '10 Pizza');
-  assert.match(await tap(BEN, 'Change'), /^Ann 3\.34 EUR, Ben 3\.33 EUR, Carla 3\.33 EUR\n\nChanging/);
-  assert.match(await tap(BEN, 'Change', null), /^Ann 3\.34 EUR/);
+  await tap(BEN, 'Change');
+  assert.match(menuOf(BEN).text, /^🧾 10\.00 EUR · Pizza\nPaid by Ann\n\nShares: Ann 3\.34 EUR, Ben 3\.33 EUR, Carla 3\.33 EUR\n\nEntered by Ann\n/);
+  assert.deepEqual(words(menuOf(BEN)), ['Delete this expense', 'Close']);
+  assert.equal(menuOf(ANN), undefined, 'nobody else sees it');
+  await tap(BEN, 'Close');
+  assert.equal(unseen.size, 0);
+  assert.equal((await entries()).length, 1, 'looking changes nothing');
+  await tap(BEN, 'Change');
+  assert.equal(await tap(BEN, 'Delete this expense'), NOTES.deleted);
+  assert.equal(newest(), '🗑 Ben deleted this expense:\n10.00 EUR · Pizza\nPaid by Ann');
+  const old = [...chat.values()].at(-2);
+  assert.equal(old.text, '🗑 Deleted by Ben\n10.00 EUR · Pizza\nPaid by Ann');
+  assert.deepEqual(words(old), [], 'nothing can be pressed there any more');
+  assert.equal(unseen.size, 0);
+  assert.deepEqual(await sums(), {});
+  assert.ok(![...stored.values()].some(({ text }) => text.includes('Pizza')), 'nothing of it is left in the storage');
+});
+
+test('deleting works when Telegram doesn\'t name the group, but only for people on its list', async () => {
+  await ready([ANN, BEN]);
+  await expense(ANN, '10 Pizza');
   assert.equal(await tap(DAN, 'Change', null), NOTES.joinFirst);
   assert.equal(await tap(BEN, 'Change', { id: -200, chat_id: -200 }), NOTES.notCounted);
   assert.equal(await tap(BEN, 'Who owes whom', null), NOTES.noGroup);
+  await tap(BEN, 'Change', null);
+  const [number] = [...unseen.keys()];
+  const { callback_data: data } = menuOf(BEN).reply_markup.inline_keyboard[0][0];
+  assert.equal(await pressData(DAN, number, true, data, null), NOTES.joinFirst);
+  assert.equal((await entries()).length, 1);
+  assert.equal(await pressData(BEN, number, true, data, null), NOTES.deleted);
+  assert.equal([...chat.values()].at(-1).chat_id, GROUP.chat_id);
+  assert.equal(unseen.size, 0);
+});
+
+test('a payment can be deleted, and then the debt is there again', async () => {
+  await ready([ANN, BEN]);
+  await expense(ANN, '20 x');
+  await tap(BEN, 'Who owes whom');
+  await tap(BEN, 'I paid Ann 10.00 EUR');
+  await tap(ANN, 'Change');
+  assert.match(menuOf(ANN).text, /^💸 Ben paid Ann 10\.00 EUR\n\nEntered by Ben\n/);
+  await tap(ANN, 'Delete this payment');
+  assert.equal(newest(), '🗑 Ann deleted this payment:\nBen paid Ann 10.00 EUR');
+  assert.equal([...chat.values()].at(-2).text, '🗑 Deleted by Ann\nBen paid Ann 10.00 EUR');
+  assert.deepEqual(await sums(), { 1: 1000, 2: -1000 });
+});
+
+test('if several people delete at the same moment, the group reads it once', async () => {
+  for (let round = 0; round < 25; round += 1) {
+    reset();
+    await ready([ANN, BEN, CARLA]);
+    await expense(ANN, '10 x');
+    await Promise.all([ANN, BEN, CARLA].map((person) => tap(person, 'Change')));
+    const notes = await Promise.all([ANN, BEN, CARLA].map((person) => tap(person, 'Delete this expense')));
+    assert.deepEqual(notes.sort(), [NOTES.deleted, NOTES.alreadyDeleted, NOTES.alreadyDeleted].sort());
+    assert.equal([...chat.values()].filter(({ text }) => /deleted this/.test(text)).length, 1);
+    assert.equal(unseen.size, 0);
+  }
+});
+
+test('a deleted line never counts again, and an old button says so', async () => {
+  await ready([ANN, BEN]);
+  await command(ANN);
+  const [suggestion] = await type(ANN, '10 x');
+  await post(ANN, suggestion);
+  const [number, content] = [...chat].at(-1);
+  await tap(BEN, 'Change');
+  await tap(BEN, 'Delete this expense');
+  await post(ANN, suggestion); // Telegram delivers it a second time
+  assert.equal((await entries()).length, 0);
+  assert.equal(await pressData(BEN, number, false, content.reply_markup.inline_keyboard[0][0].callback_data), NOTES.alreadyDeleted);
+});
+
+test('the group hears of it also if the old line can\'t be changed, or the group has a new number', async () => {
+  await ready([ANN, BEN]);
+  await expense(ANN, '10 x');
+  await tap(BEN, 'Change', null);
+  failing.set('editMessageText', new BotApiError('Bad Request: MESSAGE_ID_INVALID'));
+  Object.assign(movedFrom, { chat: GROUP.chat_id, to: -1001 });
+  assert.equal(await tap(BEN, 'Delete this expense', null), NOTES.deleted);
+  assert.match(newest(), /^🗑 Ben deleted/);
+  assert.equal([...chat.values()].at(-1).chat_id, -1001);
+});
+
+test('expenses that were stored by version 0.1.0 can be deleted', async () => {
+  await ready([ANN, BEN]);
+  // Exactly what the first version wrote.
+  const at = 1798560000;
+  stored.set(`g/${GROUP.id}/entries/${at}-oldmark`, { text: JSON.stringify({ amount: 1000, reason: 'Pizza', payer: 1, shares: [[1, 500], [2, 500]], by: 1, at }) });
+  stored.set('line/oldmark', { text: JSON.stringify({ group: GROUP.id, entry: `${at}-oldmark` }) });
+  chat.set(7, { text: 'old line', isInline: true, reply_markup: { inline_keyboard: [[{ text: 'Change', callback_data: 'change:oldmark' }]] } });
+  assert.deepEqual(await sums(), { 1: 500, 2: -500 });
+  await tap(BEN, 'Change');
+  await tap(BEN, 'Delete this expense');
+  assert.match(chat.get(7).text, /^🗑 Deleted by Ben/);
+  assert.deepEqual(await sums(), {});
+});
+
+// --- The privacy text ---------------------------------------------------------------------------------------------------------------
+
+test('everybody can read what is stored, also before the start and without being on the list', async () => {
+  await addBot();
+  await tap(DAN, 'What I store');
+  const { text } = menuOf(DAN);
+  assert.match(text, /in Ann's own account at Cloudflare/);
+  assert.match(text, /Ann could read all of it/);
+  assert.match(text, /press "Change" below/);
+  assert.match(text, /Then all of this is gone for good\. Only taking me out of the group deletes nothing\./);
+  assert.equal(chat.size, 1, 'the group sees nothing of it');
+  await tap(DAN, 'Close');
+  await tap(ANN, 'EUR');
+  await tap(DAN, 'What I store');
+  assert.equal(menuOf(DAN).text, text);
 });
 
 // --- Settling up --------------------------------------------------------------------------------------------------------------------

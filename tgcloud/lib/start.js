@@ -3,7 +3,8 @@
 import { api, BotApiError } from 'sdk';
 import { CURRENCIES } from './money.js';
 import { present, readInfo, readPeople, saveInfo } from './store.js';
-import { ANSWERS, BUTTONS, COMMAND, PLACEHOLDER, askCurrency, start } from './texts.js';
+import { ANSWERS, BUTTONS, COMMAND, PLACEHOLDER, askCurrency, privacy, start } from './texts.js';
+import { show } from './unseen.js';
 
 /** One button that reports `data` to the bot when it is pressed. */
 export const button = (text, data) => ({ text, callback_data: data });
@@ -14,7 +15,10 @@ export const rows = (buttons, width) => Array.from({ length: Math.ceil(buttons.l
 /** The message while nobody has chosen a currency yet. */
 const withCurrencies = ({ owner }) => ({
   text: askCurrency(owner.name),
-  reply_markup: { inline_keyboard: rows(Object.keys(CURRENCIES).map((code) => button(code === 'other' ? BUTTONS.otherCurrency : code, `currency:${code}`)), 4) },
+  reply_markup: { inline_keyboard: [
+    ...rows(Object.keys(CURRENCIES).map((code) => button(code === 'other' ? BUTTONS.otherCurrency : code, `currency:${code}`)), 4),
+    [button(BUTTONS.privacy, 'privacy')],
+  ] },
 });
 
 /** The message afterwards, with the list. */
@@ -24,6 +28,7 @@ const withList = ({ owner, currency }, names) => ({
     [button(BUTTONS.join, 'in'), button(BUTTONS.leave, 'out')],
     [button(BUTTONS.add, 'add')],
     [button(BUTTONS.owes, 'owes')],
+    [button(BUTTONS.privacy, 'privacy')],
   ] },
 });
 
@@ -84,4 +89,12 @@ export async function readyGroup(group) {
   if (!info?.owner) return { problem: ANSWERS.addAgain };
   if (info.chat_id !== group.chat_id) await sendStart(group, info);
   return info.currency ? { info } : { problem: ANSWERS.chooseCurrency(info.owner.name) };
+}
+
+/** "What I store". Everybody in the group may read it, also without being on the list. Only the person who pressed sees it. */
+export async function showPrivacy({ press, group, note }) {
+  const info = await readInfo(group.id);
+  if (!info?.owner) return note(ANSWERS.addAgain, true);
+  await show(press, group, { text: privacy(info.owner.name), reply_markup: { inline_keyboard: [[button(BUTTONS.close, 'close')]] } });
+  return undefined;
 }

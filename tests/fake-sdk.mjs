@@ -10,27 +10,36 @@
 export const calls = [];
 /** What everybody sees: number of the message -> its parameters. */
 export const chat = new Map();
-/** What only one person sees: number of the message -> its parameters, with `person`. */
+/** What only one person sees: number of the message -> its parameters, with `person`, and `place`, the number of the chat that Telegram gives it. */
 export const unseen = new Map();
 /** What the bot remembers: name -> { text, ttl }. The value is kept as JSON text, as in the real storage. */
 export const stored = new Map();
 /** Methods that shall fail: name -> error. */
 export const failing = new Map();
-/** The presses and commands that may be answered unseen: a press by its id, a command by its number. The tests fill it. */
-export const allowed = new Set();
+/** The presses and commands that may be answered unseen: a press by its id, a command by its number -> who did it. The tests fill it. */
+export const allowed = new Map();
+/** Telegram's number for the chat of an unseen answer that named no chat. It belongs to no real group. */
+export const NOWHERE = -777;
 
 export const BOT = { id: 999, is_bot: true, first_name: 'Split Expenses', username: 'invented_bot' };
 
+/** Set this to play a group that has become a supergroup: Telegram then refuses its old number `chat`, and names the new one, `to`. */
+export const movedFrom = {};
+/** Telegram's number for a line that was posted from behind the bot's name. */
+export const inlineNumber = (number) => `inline${number}`;
+
 /** Forget everything. Call this before each test. */
 export function reset() {
+  delete movedFrom.chat;
   calls.length = 0;
   for (const memory of [chat, unseen, stored, failing, allowed]) memory.clear();
 }
 
 export class BotApiError extends Error {
-  constructor(description) {
+  constructor(description, parameters = {}) {
     super(description);
     this.description = description;
+    this.parameters = parameters;
   }
 }
 export class KvError extends Error {}
@@ -56,33 +65,39 @@ const methods = {
     checkContent(parameters);
     numbers += 1;
     const only = parameters.ephemeral_message_parameters;
+    if (movedFrom.chat && parameters.chat_id === movedFrom.chat) throw new BotApiError('Bad Request: group chat was upgraded', { migrate_to_chat_id: movedFrom.to });
     if (!only) {
       chat.set(numbers, parameters);
       return { message_id: numbers };
     }
     // An unseen message is allowed only as an answer to a press or to an unseen command.
-    if (!allowed.has(only.callback_query_id ?? parameters.reply_parameters?.ephemeral_message_id)) throw new BotApiError('Bad Request: BOT_NOT_ADMIN');
-    unseen.set(numbers, { ...parameters, person: only.receiver_user_id });
+    const asked = only.callback_query_id ?? parameters.reply_parameters?.ephemeral_message_id;
+    if (!allowed.has(asked)) throw new BotApiError('Bad Request: BOT_NOT_ADMIN');
+    // Without a receiver, Telegram ignores the chat, and finds the person by the button.
+    const isReply = only.receiver_user_id === undefined;
+    unseen.set(numbers, { ...parameters, person: isReply ? allowed.get(asked) : only.receiver_user_id, place: isReply ? NOWHERE : parameters.chat_id });
     return { ephemeral_message_id: numbers };
   },
   editMessageText(parameters) {
     checkContent(parameters);
-    const before = chat.get(parameters.message_id);
+    // A line from behind the bot's name has a number of another kind, see `inlineNumber`.
+    const number = parameters.message_id ?? [...chat.keys()].find((one) => inlineNumber(one) === parameters.inline_message_id);
+    const before = chat.get(number);
     if (!before) throw new BotApiError('Bad Request: message to edit not found');
     if (same(before, parameters)) throw new BotApiError('Bad Request: message is not modified');
-    chat.set(parameters.message_id, parameters);
+    chat.set(number, { ...parameters, isInline: before.isInline });
     return {};
   },
   editEphemeralMessageText(parameters) {
     checkContent(parameters);
     const before = unseen.get(parameters.ephemeral_message_id);
-    if (before?.person !== parameters.receiver_user_id) throw new BotApiError('Bad Request: message to edit not found');
+    if (before?.person !== parameters.receiver_user_id || before.place !== parameters.chat_id) throw new BotApiError('Bad Request: message to edit not found');
     if (same(before, parameters)) throw new BotApiError('Bad Request: message is not modified');
-    unseen.set(parameters.ephemeral_message_id, { ...parameters, person: before.person });
+    unseen.set(parameters.ephemeral_message_id, { ...parameters, person: before.person, place: before.place });
     return true;
   },
-  deleteEphemeralMessage({ ephemeral_message_id: number, receiver_user_id: person }) {
-    if (unseen.get(number)?.person !== person) throw new BotApiError('Bad Request: message to delete not found');
+  deleteEphemeralMessage({ ephemeral_message_id: number, receiver_user_id: person, chat_id: place }) {
+    if (unseen.get(number)?.person !== person || unseen.get(number).place !== place) throw new BotApiError('Bad Request: message to delete not found');
     return unseen.delete(number);
   },
   answerCallbackQuery({ text = '' }) {

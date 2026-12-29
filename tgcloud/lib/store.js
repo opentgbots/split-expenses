@@ -13,7 +13,7 @@
  *   g/G/tally        who has carried how many extra cents, see shares.js
  *   g/G/paying       exists while somebody's payment is being recorded
  *   draft/ID         the menu that this person has open, see menu.js
- *   line/MARK        what belongs to the button below a line in the chat, see `saveLine`
+ *   line/MARK        what belongs to the button below a line in the chat, see `readLine`
  */
 
 // `sdk` is provided by the place where the bot runs. `kv` is its storage.
@@ -168,8 +168,35 @@ export async function saveLine(line) {
   return mark;
 }
 
-/** What belongs to a mark: a suggestion as above, or { group, entry } if it has been counted, or null. */
+/**
+ * What belongs to a mark:
+ *   a suggestion as above           nobody has posted it yet
+ *   { group, entry, place }         it counts. `entry` leads to the expense or payment, and `place` to the line in the chat, see `keepPlace`
+ *   { group, deleted: true }        it was deleted. Nothing of its content is left
+ *   null                            we don't know it
+ */
 export const readLine = (mark) => kv.get(`line/${mark}`);
+
+/**
+ * Remember where in the chat a line is, so that it can be changed when its expense is deleted.
+ * @param {string} mark
+ * @param {{ inline_message_id: string } | { chat_id: number, message_id: number }} place as Telegram's editMessageText wants it
+ */
+export const keepPlace = (mark, place) => change(`line/${mark}`, (line) => (
+  // Somebody else may have deleted the expense in the meantime. That must stay so.
+  !line?.entry || JSON.stringify(line.place) === JSON.stringify(place) ? null : { ...line, place }));
+
+/**
+ * Delete an expense or a payment for good. What everybody owes is always added up from the entries that are there, so nothing else has to
+ * change. Only the turns for the extra cents stay as they are, which harms nobody.
+ * @returns {Promise<boolean>} false if somebody else was faster
+ */
+export async function deleteEntry(group, key, mark) {
+  if (!(await kv.delete(`g/${group}/entries/${key}`))) return false;
+  // The mark stays, without any content. Otherwise the line would count again if Telegram ever delivered it a second time.
+  await kv.set(`line/${mark}`, { group, deleted: true });
+  return true;
+}
 
 /**
  * Count a suggested expense.

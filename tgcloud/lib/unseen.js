@@ -34,6 +34,18 @@ export async function show(press, { chat_id }, content) {
   return sent.ephemeral_message_id;
 }
 
+/**
+ * Show something new to the person who pressed a button, also if Telegram doesn't say in which group the button is. That is so below lines that
+ * were posted from behind the bot's name. Without a chat and a person, Telegram finds both by itself.
+ *
+ * Telegram gives such a message a chat number that belongs to no real group. To change it or take it away, one needs exactly that number. It
+ * comes back when somebody presses a button in it, see `takeAway`.
+ */
+export const reply = (press, content) => api.sendMessage({ ...content, ephemeral_message_parameters: { callback_query_id: press.id } });
+
+/** Take away the unseen message in which somebody has just pressed a button. */
+export const takeAway = ({ from, message }) => remove({ chat_id: message?.chat.id, person: from.id, unseen: message?.ephemeral_message_id });
+
 /** Answer a command that only the bot has seen. Returns Telegram's number for the new unseen message. */
 export async function answer(message, { chat_id }, content) {
   const sent = await api.sendMessage({

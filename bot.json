@@ -3,7 +3,7 @@
   "id": "split-expenses",
   "name": "Split Expenses",
   "description": "Splits shared expenses in a group chat, and says who owes whom.",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "access": ["owner", "group"],
   "setup": [],
   "websites": [],

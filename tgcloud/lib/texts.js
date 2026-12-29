@@ -14,6 +14,9 @@ export const BUTTONS = {
   close: 'Close',
   back: 'Back',
   change: 'Change',
+  deleteExpense: 'Delete this expense',
+  deletePayment: 'Delete this payment',
+  privacy: 'What I store',
   payer: (name) => `Paid by: ${name}`,
   iPaid: (name, amount) => `I paid ${name} ${amount}`,
   paidMe: (name, amount) => `${name} paid me ${amount}`,
@@ -34,6 +37,22 @@ export const greeting = (name) => `Hello, ${name}! I split shared expenses in a 
 /** The first message in a group. It is a rule of the project to say who could read the data. */
 export const askCurrency = (owner) => `Hello! I split shared expenses in this group.\n\n${whoseData(owner)}\n\n${owner}, which currency do you use?`;
 const whoseData = (owner) => `Everything you enter is stored in ${owner}'s own account at Cloudflare, an internet company. ${owner} could read it.`;
+
+/**
+ * The privacy text. The bot holds data about people who didn't install it themselves, so they must be able to read this in the group. Each line
+ * must stay true: it describes store.js, and what our shared code keeps for groups (shared/access/groups.js in the repo `app`).
+ */
+export const privacy = (owner) => [
+  `What I store: the names and Telegram numbers of ${owner} and of everybody who has pressed "${BUTTONS.join}". Every expense and payment, with who `
+    + 'entered it and when. What you are entering at the moment, for up to two days. The number of this group, and the Telegram numbers of the '
+    + 'people who use me here. I don\'t get your normal conversation.',
+  `Where it is: in ${owner}'s own account at Cloudflare, an internet company.`,
+  `Who can read it: everybody in this group, by asking me. ${owner} could read all of it.`,
+  `How to delete something: press "${BUTTONS.change}" below an expense or a payment. Your name goes when you leave the list, but only if no expense or `
+    + 'payment needs it. My messages stay in the chat until somebody deletes them there.',
+  `How to delete everything: ${owner} removes me on the page where I was created. Then all of this is gone for good. Only taking me out of the group `
+    + 'deletes nothing.',
+].join('\n\n');
 
 export const start = (owner, currency, names) => [
   `I split shared expenses in this group${currency === 'other' ? '' : `, in ${currency}`}.`,
@@ -82,14 +101,27 @@ export const notEven = (list, currency, nameOf) => 'You can leave the list when 
 export const payment = ({ from, to, amount, by }, currency, nameOf) => (
   `💸 ${nameOf(from)} paid ${nameOf(to)} ${money(amount, currency)}${by === from ? '' : `\nRecorded by ${nameOf(by)}`}`);
 
-/** How the cents were divided. Telegram allows 200 letters in this kind of window. */
-export function shares({ paid, shares: list }, currency, nameOf) {
-  const later = 'Changing and deleting will come with the next version.';
-  if (paid) return later;
-  const parts = list.map(([id, share]) => `${nameOf(id)} ${money(share, currency)}`).join(', ');
-  const room = 200 - later.length - 2; // 2 for the empty line between them
-  return `${parts.length <= room ? parts : `${[...parts].slice(0, room - 2).join('')}…`}\n\n${later}`;
+/** An expense or a payment that is stored, in few words. */
+const summary = ({ paid, amount, reason, payer, shares }, currency, nameOf) => (paid
+  ? `${nameOf(payer)} paid ${nameOf(shares[0][0])} ${money(amount, currency)}`
+  : `${money(amount, currency)}${reason && ` · ${reason}`}\nPaid by ${nameOf(payer)}`);
+
+/** What "Change" shows: everything about an expense or a payment, and how to correct it. */
+export function details(entry, currency, nameOf) {
+  const shares = entry.shares.map(([id, share]) => `${nameOf(id)} ${money(share, currency)}`).join(', ');
+  return [
+    `${entry.paid ? '💸' : '🧾'} ${summary(entry, currency, nameOf)}`,
+    // A message can have 4096 letters. Fifty people with very long names would need more.
+    ...(entry.paid ? [] : [`Shares: ${shares.length <= 3000 ? shares : `${[...shares].slice(0, 1500).join('')}…`}`]),
+    `Entered by ${nameOf(entry.by)}`,
+    'Is something wrong? Delete it, and enter it again. The group will see that you have deleted it.',
+  ].join('\n\n');
 }
+
+/** The line for everybody after somebody has deleted something. It says enough to enter it again. */
+export const deletion = (entry, by, currency, nameOf) => `🗑 ${by} deleted this ${entry.paid ? 'payment' : 'expense'}:\n${summary(entry, currency, nameOf)}`;
+/** What the old line turns into. */
+export const deletedLine = (entry, by, currency, nameOf) => `🗑 Deleted by ${by}\n${summary(entry, currency, nameOf)}`;
 
 /** Short texts that appear for a moment, or in a small window. At most 200 letters. */
 export const NOTES = {
@@ -105,6 +137,8 @@ export const NOTES = {
   recorded: 'Recorded.',
   changed: 'This has changed in the meantime. Please look again.',
   busy: 'Somebody else is recording a payment right now. Please try again.',
+  deleted: 'Deleted.',
+  alreadyDeleted: 'This has already been deleted.',
   notCounted: 'I don\'t know this line, so it isn\'t counted.',
   noGroup: 'I don\'t know which group this belongs to. Please tap / and then "split".',
 };

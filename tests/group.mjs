@@ -4,7 +4,7 @@
  */
 
 import { registerHooks } from 'node:module';
-import { BOT, allowed, calls, chat, unseen } from './fake-sdk.mjs';
+import { BOT, allowed, calls, chat, inlineNumber, unseen } from './fake-sdk.mjs';
 
 // The bot imports 'sdk', which doesn't exist on this computer. This tells Node to use our stand-in instead.
 registerHooks({
@@ -45,10 +45,14 @@ export const startMessage = () => [...chat.values()].filter((content) => words(c
 /** Press a button by its number and data. Returns the note that appears for the person. */
 export async function pressData(person, number, isUnseen, data, group = GROUP) {
   const id = `press${next()}`;
-  allowed.add(id);
+  allowed.set(id, person.id);
   const from = calls.length;
-  const which = isUnseen ? { ephemeral_message_id: number } : { message_id: number };
-  await press({ id, from: person, data, chat_instance: 'x', message: { ...which, chat: { id: GROUP.chat_id, type: 'supergroup' } } }, { group });
+  const content = isUnseen ? unseen.get(number) : chat.get(number);
+  // Below a line from behind the bot's name, Telegram sends no message, but a number with which the line can be changed.
+  const which = content?.isInline ? { inline_message_id: inlineNumber(number) } : { message: {
+    ...(isUnseen ? { ephemeral_message_id: number } : { message_id: number }), chat: { id: content?.place ?? GROUP.chat_id, type: 'supergroup' },
+  } };
+  await press({ id, from: person, data, chat_instance: 'x', ...which }, { group });
   const notes = calls.slice(from).filter(({ method, parameters }) => method === 'answerCallbackQuery' && parameters.callback_query_id === id);
   if (notes.length !== 1) throw new Error(`the press was answered ${notes.length} times`);
   return notes[0].parameters.text;
@@ -65,7 +69,7 @@ export function tap(person, text, group = GROUP) {
 /** Choose "split" from the list of commands. */
 export function command(person, group = GROUP) {
   const number = next();
-  allowed.add(number);
+  allowed.set(number, person.id);
   return write(person, { message_id: undefined, ephemeral_message_id: number, text: '/split' }, group);
 }
 
@@ -80,7 +84,7 @@ export async function type(person, query, place = 'supergroup') {
 export async function post(person, suggestion, group = GROUP) {
   const { input_message_content: { message_text: text }, reply_markup } = suggestion;
   const number = next();
-  chat.set(number, { text, reply_markup });
+  chat.set(number, { text, reply_markup, isInline: true });
   await write(person, { message_id: number, via_bot: BOT, text, reply_markup }, group);
 }
 

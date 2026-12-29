@@ -51,7 +51,7 @@ async function onLine(message, group, mark) {
   let line;
   try {
     line = await readLine(mark);
-    if (line?.entry) return; // counted already
+    if (line?.entry || line?.deleted) return; // counted already, and perhaps deleted since
     if (!line || line.by !== message.from.id) {
       // Perhaps the line belongs to another bot. Normally Telegram doesn't show us those.
       if ((await api.getMe()).id === message.via_bot.id) await complain(PROBLEMS.unknown);
