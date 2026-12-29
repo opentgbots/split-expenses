@@ -5,7 +5,7 @@
 A Telegram bot that splits shared expenses in the group chat that you already have, for example with flatmates or on a trip. You say what
 something cost and who shares it. The bot says who owes whom, with as few payments as possible.
 
-**This is a first version.** Expenses can be added, settled and deleted. To correct one, delete it and enter it again.
+**This is a beta version.** We are still testing it, so it may make mistakes. Expenses can be added, settled and deleted. To correct one, delete it and enter it again.
 
 It belongs to [OpenTgBots](https://github.com/opentgbots/app), and there you find how to install it.
 
